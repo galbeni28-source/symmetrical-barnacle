@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>RSK Monitor Ultra - 40+ Apps</title>
+    <script src="https://unpkg.com/peerjs@1.5.2/dist/peerjs.min.js"></script>
+    <style>
+        :root { --bg: #f2f2f7; --blue: #007aff; --red: #ff3b30; --green: #34c759; --yellow: #ffcc00; --gray: #8e8e93; }
+        body { font-family: -apple-system, sans-serif; background: var(--bg); margin: 0; display: flex; justify-content: center; align-items: center; min-height: 100vh; transition: 0.3s; }
+        .container { width: 92%; max-width: 420px; background: white; padding: 20px; border-radius: 30px; box-shadow: 0 10px 30px rgba(0,0,0,0.1); text-align: center; margin: 10px; }
+        .hidden { display: none !important; }
+        
+        /* App Liste Design */
+        .app-list { max-height: 380px; overflow-y: auto; text-align: left; background: #f9f9f9; padding: 12px; border-radius: 20px; border: 1px solid #ddd; margin: 15px 0; }
+        .app-item { padding: 12px; border-bottom: 1px solid #eee; cursor: pointer; display: flex; justify-content: space-between; font-size: 14px; border-radius: 8px; transition: 0.2s; }
+        .app-item.selected { background: #e5f1ff; color: var(--blue); font-weight: bold; border: 1px solid var(--blue); }
+        .category { font-size: 11px; font-weight: bold; color: var(--blue); margin: 15px 0 5px; text-transform: uppercase; border-bottom: 1px solid #ddd; padding-bottom: 3px; }
+
+        /* Lehrer-Pult Liste */
+        .student-row { display: flex; justify-content: space-between; align-items: center; background: #f1f1f7; padding: 12px; border-radius: 15px; margin-bottom: 8px; border-left: 5px solid var(--blue); }
+        .kick-btn { color: var(--red); border: none; background: none; font-weight: bold; cursor: pointer; }
+        
+        /* Buttons & Input */
+        .btn { width: 100%; padding: 16px; border: none; border-radius: 16px; font-weight: bold; cursor: pointer; font-size: 16px; margin-top: 10px; }
+        .btn-red { background: var(--red); color: white; }
+        .btn-yellow { background: var(--yellow); color: black; }
+        input { width: 90%; padding: 15px; border-radius: 15px; border: 2px solid #ddd; font-size: 18px; text-align: center; outline: none; }
+        input:focus { border-color: var(--blue); }
+        
+        /* Alarm */
+        body.alarm { background: var(--red) !important; }
+        .status-badge { background: var(--green); color: white; padding: 6px 18px; border-radius: 20px; font-weight: bold; display: inline-block; margin-bottom: 10px; }
+        #safeMsg { font-size: 12px; color: var(--gray); margin-top: 8px; font-weight: bold; }
+    </style>
+</head>
+<body>
+
+    <div id="teacherView" class="container">
+        <div class="status-badge">🟢 LOBBY LIVE</div>
+        <h2 style="color: var(--blue);">Lehrerkollegium</h2>
+        <div id="qrcode">Lade QR-Code...</div>
+        <div style="margin-top:20px;">
+            <b>Schüler online: <span id="count">0</span></b>
+            <div id="list" style="margin-top:15px;"></div>
+        </div>
+    </div>
+
+    <div id="studentView" class="container hidden">
+        <h2 style="color: var(--blue); margin-bottom: 5px;">RSK Monitor</h2>
+        <input type="text" id="nameInput" placeholder="Vorname eingeben" oninput="autoJoin()">
+        <div id="safeMsg">Alarm aus (bitte erst Namen tippen)</div>
+        
+        <div class="app-list" id="appList">
+            </div>
+
+        <button class="btn btn-yellow" onclick="setFinished()">FERTIG (Gelb schalten)</button>
+        <button class="btn btn-red" onclick="leaveLobby()" style="font-size: 12px; margin-top: 20px;">VERLASSEN</button>
+    </div>
+
+<script>
+    const urlParams = new URLSearchParams(window.location.search);
+    const lobbyId = urlParams.get('join');
+    const peer = new Peer();
+    let myConn = null;
+    let myName = "";
+    let isFinished = false;
+    let monitoringActive = false;
+
+    // DIE 40+ APPS LISTE
+    const apps = [
+        {cat: "Schul-Plattformen", names: ["Mebis", "Schulmanager", "itslearning", "IServ", "WebUntis", "Fronter", "Infomentor"]},
+        {cat: "Lern-Apps (Allgemein)", names: ["Anton", "LearningApps", "Schlaukopf", "Scoyo", "Sofatutor", "Mundo", "BlinkLearning", "Cornelsen", "Klett"]},
+        {cat: "Mathe & Naturwissenschaften", names: ["Mathegym", "Bettermarks", "GeoGebra", "Phyphox", "Taschenrechner", "SimpleShow"]},
+        {cat: "Sprachen & Quiz", names: ["Duolingo", "Quizlet", "Kahoot", "StudySmarter", "DeepL"]},
+        {cat: "Office & Recherche", names: ["Word", "Excel", "PowerPoint", "OneNote", "Google Docs", "Wikipedia", "YouTube", "ChatGPT", "Teams", "Canva"]},
+        {cat: "Kreativ & Tools", names: ["GoodNotes", "Notability", "Procreate", "BookCreator", "SketchBook", "Pages", "Keynote"]}
+    ];
+
+    // Apps laden
+    const appBox = document.getElementById('appList');
+    apps.forEach(c => {
+        appBox.innerHTML += `<div class="category">${c.cat}</div>`;
+        c.names.forEach(a => {
+            appBox.innerHTML += `<div class="app-item" onclick="this.classList.toggle('selected')">${a} <span>Moton</span></div>`;
+        });
+    });
+
+    peer.on('open', (id) => {
+        if (!lobbyId) {
+            const url = window.location.origin + window.location.pathname + "?join=" + id;
+            document.getElementById('qrcode').innerHTML = `<img src="https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=${encodeURIComponent(url)}">`;
+            peer.on('connection', (conn) => {
+                conn.on('data', (data) => {
+                    if (data.type === 'join') addStudent(data.name, conn.peer);
+                    else if (data.type === 'leave') { document.getElementById("row-" + conn.peer)?.remove(); updateCount(); }
+                });
+            });
+        } else {
+            document.getElementById('teacherView').classList.add('hidden');
+            document.getElementById('studentView').classList.remove('hidden');
+        }
+    });
+
+    // AUTO JOIN (Löst erst Alarm aus, wenn fertig getippt)
+    function autoJoin() {
+        const val = document.getElementById('nameInput').value.trim();
+        if (val.length >= 3 && !myConn) {
+            myName = val;
+            myConn = peer.connect(lobbyId);
+            myConn.on('open', () => {
+                myConn.send({ type: 'join', name: myName });
+                document.getElementById('safeMsg').innerText = "🔒 ÜBERWACHUNG AKTIV (Tab-Wechsel verboten)";
+                document.getElementById('safeMsg').style.color = "var(--red)";
+                monitoringActive = true;
+                startAlarmLogic();
+            });
+        }
+    }
+
+    function addStudent(name, id) {
+        const list = document.getElementById('list');
+        if (document.getElementById("row-" + id)) return;
+        const row = document.createElement('div');
+        row.className = 'student-row';
+        row.id = "row-" + id;
+        row.innerHTML = `<span>${name}</span> <button class="kick-btn" onclick="this.parentElement.remove(); updateCount();">KICK</button>`;
+        list.appendChild(row);
+        updateCount();
+    }
+
+    function updateCount() {
+        document.getElementById('count').innerText = document.getElementById('list').children.length;
+    }
+
+    function startAlarmLogic() {
+        document.addEventListener('visibilitychange', () => {
+            if (document.hidden && monitoringActive && !isFinished) {
+                document.body.classList.add('alarm');
+            } else {
+                document.body.classList.remove('alarm');
+            }
+        });
+    }
+
+    function setFinished() {
+        isFinished = true;
+        monitoringActive = false;
+        document.body.classList.remove('alarm');
+        document.getElementById('safeMsg').innerText = "🔓 ARBEIT BEENDET (Status Gelb)";
+        document.getElementById('safeMsg').style.color = "var(--yellow)";
+        document.getElementById('nameInput').disabled = true;
+    }
+
+    function leaveLobby() {
+        if (myConn) myConn.send({ type: 'leave' });
+        location.reload();
+    }
+</script>
+</body>
+</html>
